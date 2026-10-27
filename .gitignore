@@ -26,8 +26,9 @@ next-env.d.ts
 .idea
 .vscode
 
-# claude code local state
+# claude code / codex local state
 .claude/
+.codex/
 
 # logs
 npm-debug.log*
