@@ -3,7 +3,7 @@
 // middleware, so it must reveal nothing beyond the caller's own session.
 
 import { NextResponse } from "next/server";
-import { adminClient, sessionUser } from "@/lib/auth";
+import { adminClient, authConfigured, sessionUser } from "@/lib/auth";
 
 export async function GET() {
   const user = await sessionUser();
@@ -27,7 +27,7 @@ export async function GET() {
     /* profile missing is cosmetic */
   }
   return NextResponse.json(
-    { enabled: true, signedIn: true, email: user.email, displayName },
+    { enabled: authConfigured(), signedIn: true, email: user.email, displayName },
     { headers: { "Cache-Control": "no-store" } },
   );
 }

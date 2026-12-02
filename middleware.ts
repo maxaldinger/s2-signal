@@ -28,7 +28,16 @@ function isCronRequest(req: NextRequest): boolean {
 export async function middleware(req: NextRequest) {
   // With no AUTH_SECRET the gate is off (local demo) — don't add a lock
   // screen in front of an already-broken deployment.
-  if (!authConfigured()) return NextResponse.next();
+  if (!authConfigured()) {
+    // No gate means no sign-in screen: a stale tab or old link goes to the app.
+    if (req.nextUrl.pathname === "/login") {
+      const home = req.nextUrl.clone();
+      home.pathname = "/";
+      home.search = "";
+      return NextResponse.redirect(home);
+    }
+    return NextResponse.next();
+  }
 
   const { pathname } = req.nextUrl;
 

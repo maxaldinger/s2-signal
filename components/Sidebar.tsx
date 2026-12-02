@@ -144,13 +144,13 @@ function LogoutButton() {
   useEffect(() => {
     fetch("/api/auth/status")
       .then((r) => r.json())
-      .then((d: { signedIn?: boolean; displayName?: string; email?: string }) => {
-        if (d.signedIn) setWho(d.displayName || d.email || "signed in");
+      .then((d: { enabled?: boolean; signedIn?: boolean; displayName?: string; email?: string }) => {
+        if (d.enabled && d.signedIn) setWho(d.displayName || d.email || "signed in");
       })
       .catch(() => {});
   }, []);
-  // Auth is always on now (app sessions) — inside the app there is always
-  // a session to sign out of. `who` doubles as the loading gate.
+  // With the login gate off there is no session to sign out of, so `who` stays
+  // empty and the control is hidden. It doubles as the loading gate.
   if (!who) return null;
   return (
     <button
