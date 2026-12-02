@@ -1,6 +1,8 @@
 import { NextRequest, NextResponse } from "next/server";
 import { adminClient } from "@/lib/auth";
 import { buildProposalHtml, type ProposalFields } from "@/lib/proposalDoc";
+import { wakeStatus } from "@/lib/s2/wake";
+import { wakePageHtml } from "@/lib/s2/wakePage";
 
 // GET /p/<token> — the PUBLIC prospect-facing proposal page. Exempted from
 // the auth middleware; the only key is the unguessable 32-hex token, and the
@@ -20,6 +22,14 @@ export async function GET(
     .select("fields")
     .eq("token", token)
     .maybeSingle();
+  if (error && (await wakeStatus(false)).state !== "ready") {
+    // The cluster is most likely suspended. A prospect must not be told their
+    // proposal doesn't exist.
+    return new NextResponse(wakePageHtml(), {
+      status: 503,
+      headers: { "Content-Type": "text/html; charset=utf-8", "Cache-Control": "no-store", "Retry-After": "60" },
+    });
+  }
   if (error || !data?.fields) {
     return new NextResponse("Not found", { status: 404 });
   }

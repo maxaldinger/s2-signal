@@ -52,7 +52,7 @@ Optional keys unlock more features. Each missing key degrades to an honest "not 
 
 ### Things that bite
 
-- **Auto-suspend.** The cluster suspends after 20 idle minutes, and a suspended cluster's hostname does not resolve (`ENOTFOUND`). Resume it in portal.singlestore.com → Clusters. Startup takes about 5 minutes.
+- **Auto-suspend.** The cluster suspends after 20 idle minutes, and a suspended cluster's hostname does not resolve (`ENOTFOUND`). With `SINGLESTORE_API_KEY` set, opening the site resumes it and shows a waiting screen (`lib/s2/wake.ts`); otherwise resume it in portal.singlestore.com → Clusters. Startup takes about 5 minutes. The weekly cron does not wake it.
 - **`$` in env values.** Next.js expands `$NAME`, so write `\$`. The scripts load env with Next's own loader, so they match the app.
 - **Org-level Anthropic keys** need `ANTHROPIC_WORKSPACE_ID`.
 

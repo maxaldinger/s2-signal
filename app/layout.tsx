@@ -1,5 +1,6 @@
 import type { Metadata } from "next";
 import { Inter, JetBrains_Mono } from "next/font/google";
+import { WakeGate } from "@/components/WakeGate";
 import "./globals.css";
 
 const inter = Inter({
@@ -42,6 +43,7 @@ export default function RootLayout({
       </head>
       <body className="bg-ink-950 text-ink-100 antialiased font-sans">
         {children}
+        <WakeGate />
       </body>
     </html>
   );
