@@ -173,22 +173,32 @@ export function HubSpotActions({
   // on the one page. `propDual` is false only for a cached link generated
   // before the tabs existed — Update brings it up to both.
   const [propDual, setPropDual] = useState<boolean | null>(null);
+  // The browser refused the new tab (popup blocker, embedded browser): the
+  // proposal exists but nothing opened, so the link chip has to say so.
+  const [propBlocked, setPropBlocked] = useState(false);
   const makeProposal = async (force = false) => {
     if (propBusy) return;
     setPropBusy(true);
     setPropErr(null);
+    setPropBlocked(false);
     // Open the tab NOW, inside the click's user activation — a window.open
     // after the ~15s generation await would be popup-blocked. The tab shows a
     // holding screen and navigates itself to the proposal when it's ready.
-    const tab = window.open("", "_blank");
-    if (tab) {
+    // Opening it is best effort: a blocked popup returns null, and some embedded
+    // browsers return a window whose document can't be written. Neither may stop
+    // the request below.
+    let tab: Window | null = null;
+    try {
+      tab = window.open("", "_blank");
       // The non-force copy stays outcome-neutral: the server may serve the
       // CACHED proposal instantly, and a screen claiming to be "writing the
       // summary" over a weeks-old doc would misrepresent what happened.
-      tab.document.write(
+      tab?.document.write(
         `<title>${force ? "Updating" : "Opening"} proposal…</title><body style="margin:0;min-height:100vh;display:flex;align-items:center;justify-content:center;background:#f3f4f6;font-family:-apple-system,BlinkMacSystemFont,'Segoe UI',Roboto,sans-serif;color:#46556a"><div style="text-align:center"><p style="font-size:17px;font-weight:700;color:#1a2230;margin:0 0 6px">${force ? "Updating" : "Opening"} the proposal for ${name.replace(/</g, "&lt;")}…</p><p style="font-size:13px;margin:0">${force ? "Writing both narratives (Operational and ROI) and re-running the numbers — this tab loads it in ~20 seconds." : "An existing proposal loads in a moment (Update folds in the latest numbers); writing a new one takes ~20 seconds."}</p></div></body>`,
       );
-      tab.document.close();
+      tab?.document.close();
+    } catch {
+      /* holding screen unavailable — the tab can still be sent to the proposal */
     }
     try {
       const res = await fetch("/api/proposal", {
@@ -228,7 +238,12 @@ export function HubSpotActions({
       setPropInfo(d.cached ? "cached" : d.updated ? "updated" : "");
       setPropAt(d.generatedAt ?? null);
       setPropDual(d.dual ?? true);
-      if (tab) tab.location.href = d.url;
+      try {
+        if (tab && !tab.closed) tab.location.href = d.url;
+        else setPropBlocked(true);
+      } catch {
+        setPropBlocked(true);
+      }
       try {
         // Best effort: if the new tab stole focus, some browsers refuse the
         // write ("document is not focused") — the chip still holds the link.
@@ -432,7 +447,7 @@ export function HubSpotActions({
                 }
                 className="inline-flex items-center gap-1 rounded border border-violet-500/40 bg-violet-500/10 px-2 py-1 font-mono text-[11px] font-semibold text-violet-300 transition-colors hover:bg-violet-500/20"
               >
-                <FileText className="h-3 w-3" /> Proposal
+                <FileText className="h-3 w-3" /> {propBlocked ? "Open proposal" : "Proposal"}
                 {propInfo === "cached" && propAt
                   ? ` · ${new Date(propAt).toLocaleDateString("en-US", { month: "short", day: "numeric" })}`
                   : propInfo === "updated"
@@ -442,6 +457,11 @@ export function HubSpotActions({
                       : ""}
                 <ArrowUpRight className="h-3 w-3" />
               </a>
+              {propBlocked && (
+                <span className="font-mono text-[11px] text-amber-300/90">
+                  Ready. Your browser blocked the new tab, so use this link.
+                </span>
+              )}
               {/* A link from before the tabs existed carries one narrative;
                   say so, since Update is what brings it up to both. */}
               {propDual === false && (
