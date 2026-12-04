@@ -140,16 +140,25 @@ async function findTarget(): Promise<Target> {
 
   const host = hostOf(process.env.SINGLESTORE_HOST);
   let seen = 0;
+  const all: Workspace[] = [];
   const groups = await api<WorkspaceGroup[]>("/v1/workspaceGroups");
   for (const g of groups.filter((g) => !g.terminatedAt)) {
     const list = await api<Workspace[]>(`/v1/workspaces?workspaceGroupID=${encodeURIComponent(g.workspaceGroupID)}`);
     seen += list.length;
+    all.push(...list);
     const hit = list.find((w) => matches({ id: w.workspaceID, endpoint: w.endpoint }, host));
     if (hit) return fromWorkspace(hit);
     for (const w of list) {
       // No names or hosts in the log: only what explains a miss.
       console.error(`[s2-wake] workspace state=${w.state} endpoint=${w.endpoint ? "set" : "none"}`);
     }
+  }
+  // A suspended workspace reports no endpoint, and its id isn't the one in the
+  // hostname. If it is the organization's only workspace, it must be this
+  // app's; one that reports a different endpoint is never chosen.
+  if (all.length === 1 && !all[0].endpoint) {
+    console.log("[s2-wake] using the organization's only workspace");
+    return fromWorkspace(all[0]);
   }
   // Older organizations still have clusters instead of workspaces.
   const clusters = await api<Cluster[]>("/v2/clusters").catch(() => [] as Cluster[]);
