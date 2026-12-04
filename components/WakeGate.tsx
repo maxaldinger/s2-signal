@@ -9,6 +9,7 @@ import type { WakeStatus } from "@/lib/s2/wake";
 // normal load is unaffected.
 
 const POLL_MS = 10_000;
+const SETTLE_MS = 30_000;
 
 export function WakeGate() {
   const [status, setStatus] = useState<WakeStatus | null>(null);
@@ -28,8 +29,13 @@ export function WakeGate() {
         }
         if (stopped) return;
         if (s.state === "ready") {
-          // Everything on the page loaded against a dead database: start over.
-          if (wasDown) window.location.reload();
+          // Everything on the page loaded against a dead database: start over,
+          // after a pause. Other server instances can keep failing to resolve
+          // the just-woken hostname for a little while.
+          if (wasDown) {
+            setStatus({ state: "starting" });
+            timer = setTimeout(() => window.location.reload(), SETTLE_MS);
+          }
           return;
         }
         wasDown = true;
