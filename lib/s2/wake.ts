@@ -124,6 +124,11 @@ const fromCluster = (c: Cluster): Target => ({
 
 const hostOf = (endpoint?: string) => endpoint?.trim().toLowerCase().split(":")[0];
 
+/** Helios hostnames embed the id (svc-<id>-dml...), and a suspended workspace
+ *  may report no endpoint at all, so match on either. */
+const matches = (t: { id: string; endpoint?: string }, host?: string) =>
+  !!host && (hostOf(t.endpoint) === host || host.includes(t.id.toLowerCase()));
+
 /** The workspace (or legacy cluster) this app connects to: by explicit id,
  *  else by endpoint. Never guesses, so nothing else in the organization can
  *  be started. */
@@ -139,13 +144,17 @@ async function findTarget(): Promise<Target> {
   for (const g of groups.filter((g) => !g.terminatedAt)) {
     const list = await api<Workspace[]>(`/v1/workspaces?workspaceGroupID=${encodeURIComponent(g.workspaceGroupID)}`);
     seen += list.length;
-    const hit = list.find((w) => hostOf(w.endpoint) === host);
+    const hit = list.find((w) => matches({ id: w.workspaceID, endpoint: w.endpoint }, host));
     if (hit) return fromWorkspace(hit);
+    for (const w of list) {
+      // No names or hosts in the log: only what explains a miss.
+      console.error(`[s2-wake] workspace state=${w.state} endpoint=${w.endpoint ? "set" : "none"}`);
+    }
   }
   // Older organizations still have clusters instead of workspaces.
   const clusters = await api<Cluster[]>("/v2/clusters").catch(() => [] as Cluster[]);
   seen += clusters.length;
-  const hit = clusters.find((c) => hostOf(c.endpoint) === host);
+  const hit = clusters.find((c) => matches({ id: c.clusterID, endpoint: c.endpoint }, host));
   if (hit) return fromCluster(hit);
   console.error(`[s2-wake] no match for SINGLESTORE_HOST among ${groups.length} groups / ${seen} workspaces+clusters`);
   throw new Error("No SingleStore workspace matches SINGLESTORE_HOST. Set SINGLESTORE_WORKSPACE_ID.");
