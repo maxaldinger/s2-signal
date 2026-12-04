@@ -27,6 +27,27 @@ export interface WakeStatus {
   retryInSec?: number;
 }
 
+/** A workspace (Helios today) or a legacy cluster, in one shape. */
+interface Target {
+  kind: "workspace" | "cluster";
+  id: string;
+  endpoint?: string;
+  state?: string;
+  lastResumedAt?: string;
+}
+
+interface WorkspaceGroup {
+  workspaceGroupID: string;
+  terminatedAt?: string;
+}
+
+interface Workspace {
+  workspaceID: string;
+  endpoint?: string;
+  state?: string;
+  lastResumedAt?: string;
+}
+
 interface Cluster {
   clusterID: string;
   endpoint?: string;
@@ -34,7 +55,7 @@ interface Cluster {
   lastResumedAt?: string;
 }
 
-const API = "https://api.singlestore.com/v2/clusters";
+const API = "https://api.singlestore.com";
 const PROBE_MS = 5_000;
 /** An ACTIVE cluster can take a while to accept connections after a resume. */
 const STARTING_GRACE_MS = 15 * 60_000;
@@ -85,25 +106,57 @@ async function api<T>(path: string, init?: RequestInit): Promise<T> {
   return (await res.json()) as T;
 }
 
-/** The cluster this app connects to: by explicit id, else by endpoint. Never
- *  guesses, so another cluster in the organization can't be started. */
-async function findCluster(): Promise<Cluster> {
-  const id = process.env.SINGLESTORE_CLUSTER_ID?.trim();
-  if (id) return api<Cluster>(`/${encodeURIComponent(id)}`);
-  const host = process.env.SINGLESTORE_HOST?.trim().toLowerCase();
-  const all = await api<Cluster[]>("");
-  const hit = all.find((c) => c.endpoint?.toLowerCase().split(":")[0] === host);
-  if (!hit) {
-    throw new Error("No SingleStore cluster matches SINGLESTORE_HOST. Set SINGLESTORE_CLUSTER_ID.");
+const fromWorkspace = (w: Workspace): Target => ({
+  kind: "workspace",
+  id: w.workspaceID,
+  endpoint: w.endpoint,
+  state: w.state,
+  lastResumedAt: w.lastResumedAt,
+});
+
+const fromCluster = (c: Cluster): Target => ({
+  kind: "cluster",
+  id: c.clusterID,
+  endpoint: c.endpoint,
+  state: c.state,
+  lastResumedAt: c.lastResumedAt,
+});
+
+const hostOf = (endpoint?: string) => endpoint?.trim().toLowerCase().split(":")[0];
+
+/** The workspace (or legacy cluster) this app connects to: by explicit id,
+ *  else by endpoint. Never guesses, so nothing else in the organization can
+ *  be started. */
+async function findTarget(): Promise<Target> {
+  const wsId = process.env.SINGLESTORE_WORKSPACE_ID?.trim();
+  if (wsId) return fromWorkspace(await api<Workspace>(`/v1/workspaces/${encodeURIComponent(wsId)}`));
+  const clId = process.env.SINGLESTORE_CLUSTER_ID?.trim();
+  if (clId) return fromCluster(await api<Cluster>(`/v2/clusters/${encodeURIComponent(clId)}`));
+
+  const host = hostOf(process.env.SINGLESTORE_HOST);
+  let seen = 0;
+  const groups = await api<WorkspaceGroup[]>("/v1/workspaceGroups");
+  for (const g of groups.filter((g) => !g.terminatedAt)) {
+    const list = await api<Workspace[]>(`/v1/workspaces?workspaceGroupID=${encodeURIComponent(g.workspaceGroupID)}`);
+    seen += list.length;
+    const hit = list.find((w) => hostOf(w.endpoint) === host);
+    if (hit) return fromWorkspace(hit);
   }
-  return hit;
+  // Older organizations still have clusters instead of workspaces.
+  const clusters = await api<Cluster[]>("/v2/clusters").catch(() => [] as Cluster[]);
+  seen += clusters.length;
+  const hit = clusters.find((c) => hostOf(c.endpoint) === host);
+  if (hit) return fromCluster(hit);
+  console.error(`[s2-wake] no match for SINGLESTORE_HOST among ${groups.length} groups / ${seen} workspaces+clusters`);
+  throw new Error("No SingleStore workspace matches SINGLESTORE_HOST. Set SINGLESTORE_WORKSPACE_ID.");
 }
 
-function classify(c: Cluster, now: number): WakeStatus {
+function classify(c: Target, now: number): WakeStatus {
   const resumedAt = c.lastResumedAt ? Date.parse(c.lastResumedAt) : NaN;
   const since = Number.isNaN(resumedAt) ? Infinity : now - resumedAt;
   switch (c.state) {
     case "PENDING":
+    case "RESUMING":
       return { state: "starting" };
     case "ACTIVE":
       return since < STARTING_GRACE_MS
@@ -114,7 +167,7 @@ function classify(c: Cluster, now: number): WakeStatus {
       return wait > 0 ? { state: "cooldown", retryInSec: Math.ceil(wait / 1000) } : { state: "asleep" };
     }
     default:
-      return { state: "error", message: `The cluster is in state ${c.state ?? "unknown"}.` };
+      return { state: "error", message: `The database is in state ${c.state ?? "unknown"}.` };
   }
 }
 
@@ -129,11 +182,15 @@ export async function wakeStatus(wake: boolean): Promise<WakeStatus> {
   }
   if (!process.env.SINGLESTORE_API_KEY?.trim()) return { state: "manual" };
   try {
-    const cluster = await findCluster();
-    const status = classify(cluster, Date.now());
+    const target = await findTarget();
+    const status = classify(target, Date.now());
     if (!wake || status.state !== "asleep") return status;
-    // Auto-suspend stays on (the API's default), so it sleeps again when idle.
-    await api(`/${encodeURIComponent(cluster.clusterID)}/resume`, { method: "POST", body: "{}" });
+    // Auto-suspend stays on, so it sleeps again when idle.
+    const base = target.kind === "workspace" ? "/v1/workspaces" : "/v2/clusters";
+    await api(`${base}/${encodeURIComponent(target.id)}/resume`, {
+      method: "POST",
+      body: JSON.stringify({ disableAutoSuspend: false }),
+    });
     console.log("[s2-wake] resume requested");
     return { state: "starting" };
   } catch (e) {
